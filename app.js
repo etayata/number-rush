@@ -2,7 +2,7 @@
 const el=id=>document.getElementById(id);
 const storeKey="number-rush-history-v1";
 const TOTAL=50, LIMIT=6000;
-let level=1, questions=[], index=0, correct=0, wrong=0, timeouts=0, state="home", serial=0, clock, guard, deadline, utterance;
+let level=1, questions=[], index=0, correct=0, wrong=0, timeouts=0, state="home", serial=0, clock, guard, nextTimer, deadline, utterance;
 const units=["zero","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen"];
 const tens=["","","twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety"];
 function numberWords(n){
@@ -43,9 +43,9 @@ if(synth){synth.addEventListener("voiceschanged",voiceInfo);synth.getVoices();}v
 if("serviceWorker" in navigator){
  navigator.serviceWorker.register("./sw.js").then(()=>navigator.serviceWorker.ready).then(()=>{el("offline").textContent="✓ Uygulama çevrimdışı açılmaya hazır";}).catch(()=>{el("offline").textContent="Çevrimdışı kurulum başarısız. Sayfayı HTTPS üzerinden açın.";});
 }else el("offline").textContent="Çevrimdışı kurulum bu bağlantıda desteklenmiyor.";
-function cancelTimers(){clearInterval(clock);clearTimeout(guard);}
-function stop(){serial++;cancelTimers();if(synth)synth.cancel();}
-function home(){stop();state="home";show("home");}
+function cancelTimers(){clearInterval(clock);clearTimeout(guard);clearTimeout(nextTimer);}
+function stop(){serial++;cancelTimers();if(synth&&(synth.speaking||synth.pending))synth.cancel();}
+function home(){el("answer").blur();stop();state="home";show("home");}
 function start(){
  if(!synth){el("homeError").textContent="Seslendirme için Safari veya başka desteklenen tarayıcı kullan.";return;}
  el("homeError").textContent="";
@@ -68,7 +68,7 @@ function newQuestion(){
 function speak(){
  const token=++serial;clearTimeout(guard);state="listening";
  el("phase").textContent="Sayıyı dinle";el("timer").textContent="—";el("audioError").textContent="";el("retry").hidden=true;el("submit").disabled=true;
- utterance=new SpeechSynthesisUtterance(numberWords(questions[index]));
+ utterance=new SpeechSynthesisUtterance("Ready. ... "+numberWords(questions[index]));
  utterance.lang="en-US";utterance.rate=.90;const voice=getVoice();if(voice)utterance.voice=voice;
  const fail=()=>{if(token!==serial||state!=="listening")return;clearTimeout(guard);state="audio-error";el("phase").textContent="Ses çalınamadı";el("audioError").textContent="Ses ayarını ve Amerikan İngilizcesi sesini kontrol et; yeniden dene.";el("retry").hidden=false;};
  utterance.onend=()=>{if(token!==serial||state!=="listening")return;clearTimeout(guard);beginTimer();};
@@ -80,8 +80,9 @@ function beginTimer(){
  state="answering";el("answer").value="";el("phase").textContent="Şimdi yaz";el("timer").textContent="6.0";el("answer").focus({preventScroll:true});deadline=performance.now()+LIMIT;
  clock=setInterval(()=>{if(state!=="answering")return;const ms=deadline-performance.now();if(ms<=0){finishAnswer(true);return;}el("timer").textContent=(Math.ceil(ms/100)/10).toFixed(1);el("timer").classList.toggle("urgent",ms<2000);},50);
 }
+el("answer").addEventListener("beforeinput",e=>{if(state!=="answering")e.preventDefault();});
 el("answer").addEventListener("input",()=>{
- if(state!=="answering"){el("answer").value="";return;}
+ if(state!=="answering"){return;}
  el("answer").value=el("answer").value.replace(/\D/g,"").slice(0,level);
  el("submit").disabled=!el("answer").value;
  if(el("answer").value.length===level)finishAnswer(false);
@@ -95,12 +96,14 @@ function finishAnswer(expired){
  el("phase").textContent=ok?"Doğru!":expired?"Süre doldu":"Yanlış cevap";
  el("feedback").className="feedback "+(ok?"correct":"wrong");
  el("feedback").textContent="Doğru sayı: "+n.toLocaleString("tr-TR");
- el("answer").setAttribute("aria-invalid",!ok);el("answer").blur();
- el("submit").hidden=true;el("next").hidden=false;el("next").textContent=index+1===TOTAL?"Sonucu gör":"Sonraki soru";
+ el("answer").setAttribute("aria-invalid",!ok);
+ el("submit").hidden=true;el("next").hidden=false;el("next").textContent=index+1===TOTAL?"Sonuç hazırlanıyor…":"Sonraki soru (otomatik)";nextTimer=setTimeout(advance,1500);
  el("liveScore").textContent=correct+" doğru · "+wrong+" yanlış · "+timeouts+" süre doldu";
 }
 function historyData(){try{const a=JSON.parse(localStorage.getItem(storeKey)||"[]");return Array.isArray(a)?a:[];}catch(e){return [];}}
+function advance(){if(state!=="feedback")return;clearTimeout(nextTimer);index++;if(index===TOTAL)result();else newQuestion();}
 function result(){
+ el("answer").blur();
  stop();state="result";show("result");
  const score=Math.round(correct/TOTAL*100);
  el("score").textContent=score+"%";el("resultText").textContent=level+" basamak · "+TOTAL+" soru";
@@ -114,7 +117,7 @@ function history(){
  const d=historyData();if(!d.length){root.textContent="Henüz tamamlanmış sınav yok.";return;}
  for(const r of d){const row=document.createElement("div");row.className="history-row";const left=document.createElement("div");left.textContent=r.level+" basamak · "+r.correct+"/"+r.total+" doğru";const sub=document.createElement("small");sub.textContent=new Date(r.date).toLocaleString("tr-TR")+" · "+r.wrong+" yanlış · "+r.timeouts+" süre doldu";left.appendChild(sub);const right=document.createElement("b");right.textContent=Math.round(r.correct/r.total*100)+"%";row.append(left,right);root.append(row);}
 }
-el("start").onclick=start;el("submit").onclick=()=>finishAnswer(false);el("next").onclick=()=>{if(state!=="feedback")return;index++;if(index===TOTAL)result();else newQuestion();};
+el("start").onclick=start;el("submit").onclick=()=>finishAnswer(false);el("next").onclick=advance;
 el("retry").onclick=()=>{el("answer").focus({preventScroll:true});speak();};
 el("nav").onclick=history;el("viewHistory").onclick=history;el("again").onclick=home;el("back").onclick=home;
 el("quit").onclick=()=>{if(confirm("Sınavı bitirmek istiyor musun? Tamamlanmayan sınav kaydedilmez."))home();};
